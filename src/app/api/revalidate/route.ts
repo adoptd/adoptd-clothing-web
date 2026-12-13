@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { clearSupabaseCache } from '@/lib/supabase';
 
-export async function POST(req: NextRequest) {
-  const secret = req.nextUrl.searchParams.get('secret');
+function handleRevalidate(req: NextRequest) {
+  const secret =
+    req.nextUrl.searchParams.get('secret') ||
+    req.headers.get('x-revalidate-secret');
 
   // Simple token guard (optional in dev, recommended in prod)
   if (process.env.REVALIDATE_SECRET && secret !== process.env.REVALIDATE_SECRET) {
@@ -17,4 +19,12 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json({ message: 'Error revalidating', error: err.message }, { status: 500 });
   }
+}
+
+export async function POST(req: NextRequest) {
+  return handleRevalidate(req);
+}
+
+export async function GET(req: NextRequest) {
+  return handleRevalidate(req);
 }

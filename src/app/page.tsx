@@ -7,7 +7,7 @@ import { ProductCard } from '@/components/product/ProductCard';
 import { constructMetadata } from '@/lib/seo';
 import { TestimonialsCarousel } from '@/components/home/TestimonialsCarousel';
 
-export const revalidate = 3600;
+export const revalidate = 60;
 
 export const metadata = constructMetadata({
   title: 'Christian Clothing UK | Faith-Inspired Apparel',

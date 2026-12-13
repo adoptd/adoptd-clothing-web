@@ -11,8 +11,19 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// In-memory cache for parsed Word document descriptions
-const docxHtmlCache = new Map<string, string>();
+// In-memory cache for parsed Word document descriptions (with TTL so Storage edits refresh)
+const DOCX_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+const docxHtmlCache = new Map<string, { html: string; timestamp: number }>();
+
+function getCachedDocxHtml(key: string): string | null {
+  const entry = docxHtmlCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp >= DOCX_CACHE_TTL_MS) {
+    docxHtmlCache.delete(key);
+    return null;
+  }
+  return entry.html;
+}
 
 function extractDocxName(raw?: string): string {
   if (!raw) return '';
@@ -25,10 +36,11 @@ export async function fetchAndParseDocx(rawField?: string): Promise<string> {
   const cleanInput = rawField.trim();
   const docxName = extractDocxName(cleanInput);
 
-  // If already cached, return immediately in 0ms
+  // If already cached and fresh, return immediately in 0ms
   const cacheKey = docxName || cleanInput;
-  if (docxHtmlCache.has(cacheKey)) {
-    return docxHtmlCache.get(cacheKey)!;
+  const cachedHtml = getCachedDocxHtml(cacheKey);
+  if (cachedHtml !== null) {
+    return cachedHtml;
   }
 
   // If input contains no .docx and is not a URL, it's direct rich text/HTML
@@ -67,7 +79,7 @@ export async function fetchAndParseDocx(rawField?: string): Promise<string> {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
       clearTimeout(timer);
 
       if (res.ok) {
@@ -77,7 +89,7 @@ export async function fetchAndParseDocx(rawField?: string): Promise<string> {
         if (buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b) {
           const parsed = await parseDocxBuffer(buf);
           if (parsed && parsed.html) {
-            docxHtmlCache.set(cacheKey, parsed.html);
+            docxHtmlCache.set(cacheKey, { html: parsed.html, timestamp: Date.now() });
             return parsed.html;
           }
         }
@@ -266,8 +278,11 @@ export async function mapRowToProduct(row: any): Promise<Product> {
   let docxHtml = '';
   const cleanLongDesc = (row.long_description || '').trim();
   const docxName = extractDocxName(cleanLongDesc);
-  if (docxName && docxHtmlCache.has(docxName)) {
-    docxHtml = docxHtmlCache.get(docxName)!;
+  if (docxName) {
+    const cachedDocx = getCachedDocxHtml(docxName);
+    if (cachedDocx) {
+      docxHtml = cachedDocx;
+    }
   }
 
   // Fallback to plain text if not docx/url
@@ -303,7 +318,7 @@ export async function mapRowToProduct(row: any): Promise<Product> {
 
 let cachedProducts: Product[] | null = null;
 let lastFetchTime = 0;
-const CACHE_TTL_MS = 60 * 1000; // 1 minute in-memory cache
+const CACHE_TTL_MS = 15 * 1000; // 15-second in-memory cache so ISR refreshes pick up Supabase edits promptly
 
 export async function getSupabaseProducts(): Promise<Product[]> {
   if (cachedProducts && Date.now() - lastFetchTime < CACHE_TTL_MS) {
