@@ -1,8 +1,9 @@
 import { MetadataRoute } from 'next';
 import { getSupabaseProducts, getSupabaseBlogPosts } from '@/lib/supabase';
 
-// Build the sitemap at request time so dynamic database routes are always up to date.
-export const dynamic = 'force-dynamic';
+// Cache the sitemap at Vercel's Edge for 1 hour (and refresh on-demand via /api/revalidate)
+// so crawler requests do not burn serverless function invocations on the Hobby plan.
+export const revalidate = 3600;
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://adoptdchristianclothing.co.uk';
 
