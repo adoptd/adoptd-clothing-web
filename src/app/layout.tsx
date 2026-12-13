@@ -20,6 +20,10 @@ export default async function RootLayout({
 
   return (
     <html lang="en-GB" className="scroll-smooth" suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://twpnniihnevlkxnuysjj.supabase.co" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://twpnniihnevlkxnuysjj.supabase.co" />
+      </head>
       <body className="min-h-screen flex flex-col antialiased bg-white text-stone-900 selection:bg-stone-900 selection:text-white" suppressHydrationWarning>
         <script
           type="application/ld+json"

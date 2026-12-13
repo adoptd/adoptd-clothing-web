@@ -11,6 +11,20 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+// Pre-index bundled product images once at module load to avoid hundreds of fs.existsSync syscalls per refresh
+const PUBLIC_PRODUCTS_DIR = path.join(process.cwd(), 'public', 'images', 'products');
+let cachedPublicProductFiles: Set<string> | null = null;
+
+function getPublicProductFiles(): Set<string> {
+  if (cachedPublicProductFiles) return cachedPublicProductFiles;
+  try {
+    cachedPublicProductFiles = new Set(fs.readdirSync(PUBLIC_PRODUCTS_DIR));
+  } catch {
+    cachedPublicProductFiles = new Set();
+  }
+  return cachedPublicProductFiles;
+}
+
 // In-memory cache for parsed Word document descriptions (with TTL so Storage edits refresh)
 const DOCX_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 const docxHtmlCache = new Map<string, { html: string; timestamp: number }>();
@@ -57,21 +71,21 @@ export async function fetchAndParseDocx(rawField?: string): Promise<string> {
     }
   }
 
-  // 2. Candidate Supabase Storage locations
+  // 2. Candidate Supabase Storage locations (most likely buckets first to minimise wasted 404 roundtrips)
   const filename = docxName || cleanInput;
   if (filename && filename.toLowerCase().endsWith('.docx')) {
-    // If user entered e.g. "Descriptions/filename.docx"
-    candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/${encodeURI(filename)}`);
-    // Direct in Descriptions bucket (case-insensitive checks)
+    if (cleanInput.includes('/')) {
+      // User entered a path like "Descriptions/filename.docx" or "Blog/filename.docx"
+      candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/${encodeURI(cleanInput)}`);
+    }
+    // Primary buckets first
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/Descriptions/${encodeURI(filename)}`);
-    candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/descriptions/${encodeURI(filename)}`);
-    // Direct in Blog bucket
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/Blog/${encodeURI(filename)}`);
+    candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/descriptions/${encodeURI(filename)}`);
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/blog/${encodeURI(filename)}`);
-    // In products bucket
+    // Fallback buckets
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/products/${encodeURI(filename)}`);
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/products/Descriptions/${encodeURI(filename)}`);
-    candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/products/descriptions/${encodeURI(filename)}`);
     candidateUrls.push(`${supabaseUrl}/storage/v1/object/public/documents/${encodeURI(filename)}`);
   }
 
@@ -99,6 +113,8 @@ export async function fetchAndParseDocx(rawField?: string): Promise<string> {
     }
   }
 
+  // Negative-cache missing lookups for 60s so missing .docx files do not repeatedly stall requests
+  docxHtmlCache.set(cacheKey, { html: '', timestamp: Date.now() });
   return '';
 }
 
@@ -185,7 +201,7 @@ export async function mapRowToProduct(row: any): Promise<Product> {
     }
   }
 
-  const publicProductsDir = path.join(process.cwd(), 'public', 'images', 'products');
+  const publicProductFiles = getPublicProductFiles();
 
   // Build colors directly from Supabase database columns!
   const dbHasColors = COLOR_COLUMNS.some((c) => {
@@ -207,7 +223,7 @@ export async function mapRowToProduct(row: any): Promise<Product> {
     let localFileMatch = '';
     for (const alias of c.aliases) {
       const candidate = `${slug}-${alias}.webp`;
-      if (fs.existsSync(path.join(publicProductsDir, candidate))) {
+      if (publicProductFiles.has(candidate)) {
         localFileMatch = `/images/products/${candidate}`;
         break;
       }
@@ -223,7 +239,7 @@ export async function mapRowToProduct(row: any): Promise<Product> {
         if (primaryFile) {
           const url = primaryFile.startsWith('/') || primaryFile.startsWith('http')
             ? primaryFile
-            : fs.existsSync(path.join(publicProductsDir, primaryFile))
+            : publicProductFiles.has(primaryFile)
             ? `/images/products/${primaryFile}`
             : `${supabaseUrl}/storage/v1/object/public/products/${encodeURI(primaryFile)}`;
           colorImages.push(url);
@@ -258,7 +274,7 @@ export async function mapRowToProduct(row: any): Promise<Product> {
     const cleanMain = row.main_featured_image.trim();
     featuredImage = cleanMain.startsWith('/') || cleanMain.startsWith('http')
       ? cleanMain
-      : fs.existsSync(path.join(publicProductsDir, cleanMain))
+      : publicProductFiles.has(cleanMain)
       ? `/images/products/${cleanMain}`
       : `${supabaseUrl}/storage/v1/object/public/products/${encodeURI(cleanMain)}`;
   } else if (colors[0]?.images[0]) {
