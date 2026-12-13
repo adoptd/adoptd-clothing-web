@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { loadStripe, StripeElementsOptions } from '@stripe/stripe-js';
 import {
   Elements,
@@ -16,10 +16,11 @@ import { ShieldCheck, Lock, AlertCircle } from 'lucide-react';
 const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || 'pk_test_TYooMQauvdEDq54NiTphI7jx';
 const stripePromise = loadStripe(publishableKey);
 
-function CheckoutForm({ clientSecret }: { clientSecret: string }) {
+function CheckoutForm({ clientSecret, totalAmountPence }: { clientSecret: string; totalAmountPence: number | null }) {
   const stripe = useStripe();
   const elements = useElements();
   const [isProcessing, setIsProcessing] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [customerEmail, setCustomerEmail] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const clearCart = useCartStore((state) => state.clearCart);
@@ -27,10 +28,11 @@ function CheckoutForm({ clientSecret }: { clientSecret: string }) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!stripe || !elements) {
+    if (!stripe || !elements || isSubmittingRef.current) {
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsProcessing(true);
     setErrorMessage(null);
 
@@ -46,11 +48,17 @@ function CheckoutForm({ clientSecret }: { clientSecret: string }) {
 
     if (error) {
       setErrorMessage(error.message || 'Payment failed. Please try another card.');
+      isSubmittingRef.current = false;
       setIsProcessing(false);
     } else {
       clearCart();
     }
   };
+
+  const formattedTotal =
+    typeof totalAmountPence === 'number' && totalAmountPence > 0
+      ? `£${(totalAmountPence / 100).toFixed(2)}`
+      : null;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
@@ -110,7 +118,13 @@ function CheckoutForm({ clientSecret }: { clientSecret: string }) {
         className="w-full py-4 px-6 bg-stone-950 text-white rounded-xl font-bold text-sm uppercase tracking-wider hover:bg-stone-800 transition disabled:opacity-50 flex items-center justify-center space-x-2 shadow-xl"
       >
         <Lock className="w-4 h-4" />
-        <span>{isProcessing ? 'Processing Secure Payment...' : 'Pay & Complete Order'}</span>
+        <span>
+          {isProcessing
+            ? 'Processing Secure Payment...'
+            : formattedTotal
+            ? `Pay ${formattedTotal} & Complete Order`
+            : 'Pay & Complete Order'}
+        </span>
       </button>
 
       <div className="text-center text-[11px] text-stone-500 flex items-center justify-center space-x-1">
@@ -123,21 +137,30 @@ function CheckoutForm({ clientSecret }: { clientSecret: string }) {
 
 export function StripeEmbeddedCheckout() {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [totalAmountPence, setTotalAmountPence] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const { items, getSubtotal } = useCartStore();
+  const { items } = useCartStore();
 
   useEffect(() => {
     if (items.length === 0) {
+      setClientSecret(null);
+      setTotalAmountPence(null);
       setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
+    let cancelled = false;
+
     async function initPayment() {
+      setLoading(true);
+      setError(null);
       try {
         const res = await fetch('/api/create-payment-intent', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             items: items.map((i) => ({
               id: i.productId,
@@ -155,19 +178,29 @@ export function StripeEmbeddedCheckout() {
         });
 
         const data = await res.json();
+        if (cancelled) return;
         if (data.clientSecret) {
           setClientSecret(data.clientSecret);
+          setTotalAmountPence(typeof data.totalAmountPence === 'number' ? data.totalAmountPence : null);
         } else {
           setError(data.error || 'Failed to initialize payment session');
         }
       } catch (err: any) {
+        if (cancelled || err?.name === 'AbortError') return;
         setError(err.message || 'Network error');
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
     initPayment();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [items]);
 
   if (items.length === 0) {
@@ -218,8 +251,8 @@ export function StripeEmbeddedCheckout() {
   };
 
   return (
-    <Elements stripe={stripePromise} options={options}>
-      <CheckoutForm clientSecret={clientSecret} />
+    <Elements key={clientSecret} stripe={stripePromise} options={options}>
+      <CheckoutForm clientSecret={clientSecret} totalAmountPence={totalAmountPence} />
     </Elements>
   );
 }

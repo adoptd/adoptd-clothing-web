@@ -5,13 +5,14 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useCartStore } from '@/store/useCartStore';
 import { StripeEmbeddedCheckout } from '@/components/checkout/StripeEmbeddedCheckout';
-import { ArrowLeft, ShoppingBag, ShieldCheck, Lock, Truck } from 'lucide-react';
+import { ArrowLeft, ShoppingBag, ShieldCheck, Lock, Truck, Plus, Minus, Trash2 } from 'lucide-react';
 import { getProductFallbackImage, resolveProductImage } from '@/lib/images';
 
 export default function CheckoutPage() {
-  const { items, getSubtotal } = useCartStore();
+  const { items, getSubtotal, getTotalItems, updateQuantity, removeItem } = useCartStore();
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const subtotal = getSubtotal();
+  const totalItems = getTotalItems();
   const shippingFee = items.length === 0 ? 0 : 3.95;
   const total = subtotal + shippingFee;
 
@@ -50,7 +51,7 @@ export default function CheckoutPage() {
           <div className="lg:col-span-5">
             <div className="bg-white rounded-2xl border border-stone-200 p-6 sm:p-8 shadow-sm space-y-6 sticky top-28">
               <h2 className="font-serif text-xl font-bold text-stone-950 border-b border-stone-100 pb-4">
-                Order Summary ({items.length} {items.length === 1 ? 'item' : 'items'})
+                Order Summary ({totalItems} {totalItems === 1 ? 'item' : 'items'})
               </h2>
 
               {/* Items List */}
@@ -62,7 +63,7 @@ export default function CheckoutPage() {
                     : resolveProductImage(item.image, undefined, item.slug);
 
                   return (
-                    <div key={item.id} className="pt-3 first:pt-0 flex space-x-3 items-center">
+                    <div key={item.id} className="pt-3 first:pt-0 flex space-x-3 items-start">
                       <div className="relative w-16 aspect-[4/5] rounded-md overflow-hidden bg-stone-100 flex-shrink-0 border border-stone-200">
                         <Image
                           src={displayImg}
@@ -73,15 +74,52 @@ export default function CheckoutPage() {
                           sizes="64px"
                         />
                       </div>
-                      <div className="flex-1 text-sm">
-                        <p className="font-semibold text-stone-900 line-clamp-1">{item.name}</p>
+                      <div className="flex-1 text-sm min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-semibold text-stone-900 line-clamp-1">{item.name}</p>
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            className="text-stone-400 hover:text-rose-600 transition flex-shrink-0"
+                            aria-label={`Remove ${item.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                         <p className="text-stone-500 text-xs mt-0.5">
-                          {item.color} • Size {item.size} • Qty {item.quantity}
+                          {item.color} • Size {item.size}
                         </p>
+                        <div className="flex items-center justify-between mt-2">
+                          <div className="inline-flex items-center border border-stone-300 rounded-md">
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                              className="p-1 text-stone-600 hover:text-stone-900 hover:bg-stone-100"
+                              aria-label="Decrease quantity"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span
+                              className={`px-2.5 text-xs font-bold ${
+                                item.quantity > 1 ? 'text-[#00736a]' : 'text-stone-900'
+                              }`}
+                            >
+                              Qty {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                              className="p-1 text-stone-600 hover:text-stone-900 hover:bg-stone-100"
+                              aria-label="Increase quantity"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <span className="font-bold text-sm text-stone-900">
+                            £{(item.price * item.quantity).toFixed(2)}
+                          </span>
+                        </div>
                       </div>
-                      <span className="font-bold text-sm text-stone-900">
-                        £{(item.price * item.quantity).toFixed(2)}
-                      </span>
                     </div>
                   );
                 })}

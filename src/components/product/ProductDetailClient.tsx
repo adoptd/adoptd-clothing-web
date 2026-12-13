@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Product } from '@/types';
@@ -42,6 +42,13 @@ export function ProductDetailClient({
   const [isAddedAnimation, setIsAddedAnimation] = useState<boolean>(false);
 
   const addItem = useCartStore((state) => state.addItem);
+  const openCart = useCartStore((state) => state.openCart);
+  const cartItems = useCartStore((state) => state.items);
+  const lastAddTimeRef = useRef<number>(0);
+
+  const effectiveColorForCheck = selectedColorName || product.colors[0]?.name || 'Default';
+  const currentVariantCartId = `${product.id}-${selectedSize}-${effectiveColorForCheck}`;
+  const existingCartItem = cartItems.find((item) => item.id === currentVariantCartId);
   const [imgErrorMap, setImgErrorMap] = useState<Record<string, boolean>>({});
   const fallback = getProductFallbackImage(product.category, product.slug);
 
@@ -138,6 +145,19 @@ export function ProductDetailClient({
       setColorSelectionError(true);
       return;
     }
+
+    // If this exact product/size/colour is already in the bag, open the bag instead of silently doubling quantity
+    if (existingCartItem) {
+      openCart();
+      return;
+    }
+
+    // Guard against accidental rapid double-taps / double-clicks
+    const now = Date.now();
+    if (now - lastAddTimeRef.current < 1500) {
+      return;
+    }
+    lastAddTimeRef.current = now;
 
     const effectiveColor = selectedColorName || product.colors[0]?.name || 'Default';
     const designLabel = product.scriptureReference
@@ -326,8 +346,9 @@ export function ProductDetailClient({
           {/* Add to Bag Button */}
           <div className="pt-2 space-y-3">
             <button
+              type="button"
               onClick={handleAddToCart}
-              disabled={!product.inStock}
+              disabled={!product.inStock || isAddedAnimation}
               className="w-full py-5 px-8 bg-stone-950 text-white rounded-xl font-black text-base tracking-wider uppercase hover:bg-stone-800 transition-all flex items-center justify-center space-x-2 shadow-xl disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {!product.inStock ? (
@@ -336,6 +357,11 @@ export function ProductDetailClient({
                 <>
                   <Check className="w-6 h-6 text-emerald-400" />
                   <span>Added to Your Bag!</span>
+                </>
+              ) : existingCartItem ? (
+                <>
+                  <ShoppingBag className="w-6 h-6 text-emerald-400" />
+                  <span>In Your Bag ({existingCartItem.quantity}) — View Bag</span>
                 </>
               ) : (
                 <>
@@ -430,8 +456,9 @@ export function ProductDetailClient({
             </p>
           </div>
           <button
+            type="button"
             onClick={handleAddToCart}
-            disabled={!product.inStock}
+            disabled={!product.inStock || isAddedAnimation}
             className="flex-shrink-0 py-2.5 px-5 bg-stone-950 text-white rounded-lg font-bold text-xs tracking-wider uppercase hover:bg-stone-800 transition flex items-center space-x-1.5 disabled:opacity-40"
           >
             {!product.inStock ? (
@@ -440,6 +467,11 @@ export function ProductDetailClient({
               <>
                 <Check className="w-4 h-4 text-emerald-400" />
                 <span>Added</span>
+              </>
+            ) : existingCartItem ? (
+              <>
+                <ShoppingBag className="w-4 h-4 text-emerald-400" />
+                <span>View Bag ({existingCartItem.quantity})</span>
               </>
             ) : (
               <>
