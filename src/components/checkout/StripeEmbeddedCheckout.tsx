@@ -16,12 +16,27 @@ import { ShieldCheck, Lock, AlertCircle } from 'lucide-react';
 const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || 'pk_test_TYooMQauvdEDq54NiTphI7jx';
 const stripePromise = loadStripe(publishableKey);
 
+interface CapturedShipping {
+  name: string;
+  phone?: string;
+  address: {
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state?: string | null;
+    postal_code: string;
+    country: string;
+  };
+}
+
 function CheckoutForm({ clientSecret, totalAmountPence }: { clientSecret: string; totalAmountPence: number | null }) {
   const stripe = useStripe();
   const elements = useElements();
   const [isProcessing, setIsProcessing] = useState(false);
   const isSubmittingRef = useRef(false);
   const [customerEmail, setCustomerEmail] = useState('');
+  const [shippingComplete, setShippingComplete] = useState(false);
+  const [shippingDetails, setShippingDetails] = useState<CapturedShipping | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const clearCart = useCartStore((state) => state.clearCart);
 
@@ -29,6 +44,41 @@ function CheckoutForm({ clientSecret, totalAmountPence }: { clientSecret: string
     e.preventDefault();
 
     if (!stripe || !elements || isSubmittingRef.current) {
+      return;
+    }
+
+    // Read the latest AddressElement value directly (covers browser autofill too)
+    let resolvedComplete = shippingComplete;
+    let resolvedShipping = shippingDetails;
+    const addressEl = elements.getElement('address');
+    if (addressEl && typeof addressEl.getValue === 'function') {
+      try {
+        const result = await addressEl.getValue();
+        resolvedComplete = Boolean(result.complete);
+        if (result.value?.name && result.value?.address) {
+          resolvedShipping = {
+            name: result.value.name,
+            phone: result.value.phone,
+            address: result.value.address,
+          };
+        }
+      } catch {
+        // Fall back to onChange state
+      }
+    }
+
+    if (!customerEmail || !customerEmail.includes('@')) {
+      setErrorMessage('Please enter your email address so we can send your order confirmation.');
+      return;
+    }
+
+    if (
+      !resolvedComplete ||
+      !resolvedShipping?.name?.trim() ||
+      !resolvedShipping?.address?.line1?.trim() ||
+      !resolvedShipping?.address?.postal_code?.trim()
+    ) {
+      setErrorMessage('Please complete your full name and delivery address before paying.');
       return;
     }
 
@@ -40,9 +90,19 @@ function CheckoutForm({ clientSecret, totalAmountPence }: { clientSecret: string
       elements,
       confirmParams: {
         return_url: `${window.location.origin}/checkout/success`,
-        ...(customerEmail && customerEmail.includes('@')
-          ? { receipt_email: customerEmail.trim() }
-          : {}),
+        receipt_email: customerEmail.trim(),
+        shipping: {
+          name: resolvedShipping.name.trim(),
+          ...(resolvedShipping.phone ? { phone: resolvedShipping.phone.trim() } : {}),
+          address: {
+            line1: resolvedShipping.address.line1.trim(),
+            ...(resolvedShipping.address.line2 ? { line2: resolvedShipping.address.line2.trim() } : {}),
+            city: (resolvedShipping.address.city || '').trim(),
+            ...(resolvedShipping.address.state ? { state: resolvedShipping.address.state.trim() } : {}),
+            postal_code: resolvedShipping.address.postal_code.trim(),
+            country: resolvedShipping.address.country || 'GB',
+          },
+        },
       },
     });
 
@@ -75,6 +135,16 @@ function CheckoutForm({ clientSecret, totalAmountPence }: { clientSecret: string
           }}
         />
         <AddressElement
+          onChange={(event) => {
+            setShippingComplete(Boolean(event.complete));
+            if (event.value?.name && event.value?.address) {
+              setShippingDetails({
+                name: event.value.name,
+                phone: event.value.phone,
+                address: event.value.address,
+              });
+            }
+          }}
           options={{
             mode: 'shipping',
             fields: {
